@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تحدّي – التحدي اليومي</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <link rel="manifest" href="manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+  <style> body { font-family: 'Cairo', sans-serif; } </style>
+</head>
+<body class="bg-black text-white min-h-screen">
+
+  <header class="p-4 flex justify-between items-center border-b border-gray-800 sticky top-0 bg-black z-10">
+    <h1 class="text-2xl font-black text-yellow-400">تحدّي 🔥</h1>
+    <span class="text-gray-400 text-sm font-bold" id="clock" dir="ltr">00:00:00</span>
+  </header>
+
+  <section class="p-4 max-w-md mx-auto">
+    <div class="bg-gray-900 border border-yellow-400 rounded-3xl p-6 shadow-lg shadow-yellow-400/20 text-center">
+      <p class="text-yellow-400 font-bold mb-2">🏆 تحدي اليوم</p>
+      <h2 id="challenge" class="text-xl font-black mb-6 leading-relaxed">...</h2>
+
+      <input id="nick" type="text" placeholder="اسمك المستعار (مثال: أبو فله)"
+        class="w-full bg-gray-800 rounded-xl p-3 mb-3 text-center outline-none focus:ring-2 ring-yellow-400" />
+
+      <label class="block bg-yellow-400 text-black font-black py-3 rounded-2xl cursor-pointer hover:bg-yellow-300 transition">
+        📹 شارك ردّك
+        <input id="videoInput" type="file" accept="video/*" capture="user" class="hidden" />
+      </label>
+      <p id="status" class="text-sm text-gray-400 mt-3 h-5"></p>
+    </div>
+  </section>
+
+  <section class="p-4 max-w-md mx-auto pb-10">
+    <h3 class="font-black text-lg mb-3">ردود الناس 👇</h3>
+    <div id="wall" class="space-y-4"></div>
+  </section>
+
+  <!-- شاشة التقليد (Remix) -->
+  <div id="remixModal" style="display:none" class="fixed inset-0 bg-black z-50 flex-col">
+    <div class="p-3 flex justify-between items-center border-b border-gray-800">
+      <span class="font-black text-yellow-400">🎬 قلّد التحدي</span>
+      <button id="remixClose" class="text-gray-300 text-2xl px-2">✕</button>
+    </div>
+
+    <div class="flex-1 grid grid-rows-2 gap-1 min-h-0 p-1">
+      <video id="remixOriginal" class="w-full h-full object-contain bg-gray-900 rounded-xl" playsinline muted loop></video>
+      <video id="remixLive" class="w-full h-full object-contain bg-gray-800 rounded-xl" playsinline muted></video>
+    </div>
+
+    <div class="p-3 text-center">
+      <p id="remixInfo" class="text-sm text-gray-400 min-h-[1.25rem] mb-2"></p>
+      <div class="flex gap-2 justify-center">
+        <button id="btnRetake" style="display:none" class="bg-gray-700 px-5 py-3 rounded-2xl font-bold">🔄 إعادة</button>
+        <button id="btnRec" class="bg-red-600 px-8 py-3 rounded-2xl font-black">⏺ ابدأ التصوير</button>
+        <button id="btnPublish" style="display:none" class="bg-yellow-400 text-black px-6 py-3 rounded-2xl font-black">🚀 انشر</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ====== مفاتيح مشروعك (الآمنة) ======
+    const SUPABASE_URL = 'https://lxhqlzwviebldzdmrcns.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_Hr5Nq4nc6ixVAQCOXBbsyw_YNJrsHKo';
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const TABLE = 'challenge_responses';
+    const BUCKET = 'videos';
+    const MAX_MB = 50;
+    const MAX_REMIX_SECONDS = 30;
+
+    // ====== تحدي اليوم ======
+    const challenges = [
+      "قلّد أغنية مشهورة 😜",
+      "رتّب غرفتك في ٢٠ ثانية ⏱️",
+      "كل ليمونة بدون ما تعصر وجهك 🍋",
+      "ارسم بورتريه لأقرب شخص لك في دقيقة 🎨",
+      "قول «سلسلية» ١٠ مرات بسرعة 👅",
+      "مثّل مشهد من فيلم تفضله 🎬",
+      "غنّي أغنية بلهجة ثانية 🎤"
+    ];
+    const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(),0,0)) / 86400000);
+    document.getElementById('challenge').textContent = challenges[dayOfYear % challenges.length];
+
+    // ====== عداد لمنتصف الليل ======
+    setInterval(() => {
+      const now = new Date(); const mid = new Date(now); mid.setHours(24,0,0,0);
+      const d = mid - now; const p = n => String(n).padStart(2,'0');
+      document.getElementById('clock').textContent =
+        `${p(Math.floor(d/3600000))}:${p(Math.floor(d/60000)%60)}:${p(Math.floor(d/1000)%60)}`;
+    }, 1000);
+
+    const statusEl = document.getElementById('status');
+    const nickEl = document.getElementById('nick');
+
+    // ====== أدوات ======
+    function makeVideo(url) {
+      const v = document.createElement('video');
+      v.src = url;
+      v.controls = true;
+      v.playsInline = true;
+      v.preload = 'metadata';
+      v.className = 'w-full rounded-xl bg-black';
+      return v;
+    }
+
+    function extFromType(type) {
+      if (type.includes('mp4')) return 'mp4';
+      if (type.includes('webm')) return 'webm';
+      if (type.includes('quicktime')) return 'mov';
+      return 'mp4';
+    }
+
+    // رفع ملف + إدخال سطر بالجدول (يُستخدم للرفع العادي وللتقليد)
+    async function uploadAndInsert(blobOrFile, nick, parentId) {
+      const type = (blobOrFile.type || 'video/mp4').split(';')[0];
+      const path = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extFromType(type)}`;
+
+      const { error: upErr } = await sb.storage.from(BUCKET)
+        .upload(path, blobOrFile, { contentType: type });
+      if (upErr) throw upErr;
+
+      const { data: pub } = sb.storage.from(BUCKET).getPublicUrl(path);
+
+      const row = { nick: nick, video_url: pub.publicUrl };
+      if (parentId) row.parent_id = parentId;
+
+      const { error: insErr } = await sb.from(TABLE).insert(row);
+      if (insErr) throw insErr;
+    }
+
+    // ====== عرض الردود ======
+    async function loadWall() {
+      const wall = document.getElementById('wall');
+      const { data, error } = await sb.from(TABLE)
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(50);
+
+      wall.innerHTML = '';
+
+      if (error) {
+        const p = document.createElement('p');
+        p.className = 'text-center text-red-400 text-sm py-6';
+        p.textContent = 'تعذر تحميل الردود: ' + error.message;
+        wall.appendChild(p);
+        return;
+      }
+      if (!data.length) {
+        const p = document.createElement('p');
+        p.className = 'text-center text-gray-500 py-8';
+        p.textContent = 'كن أول واحد يرد! 🥇';
+        wall.appendChild(p);
+        return;
+      }
+
+      const byId = {};
+      data.forEach(r => byId[r.id] = r);
+
+      data.forEach(r => {
+        const card = document.createElement('div');
+        card.className = 'bg-gray-900 rounded-2xl p-3';
+
+        const name = document.createElement('p');
+        name.className = 'font-bold text-yellow-400 mb-2';
+        name.textContent = r.nick;           // textContent: آمن من الحقن
+        card.appendChild(name);
+
+        const parent = r.parent_id ? byId[r.parent_id] : null;
+
+        if (r.parent_id) {
+          const tag = document.createElement('p');
+          tag.className = 'text-xs text-gray-400 mb-2';
+          tag.textContent = parent ? `🎬 تقليد لردّ ${parent.nick}` : '🎬 تقليد';
+          card.appendChild(tag);
+        }
+
+        if (parent) {
+          // الأصلي والتقليد جنب بعض
+          const grid = document.createElement('div');
+          grid.className = 'grid grid-cols-2 gap-2';
+          const vOrig = makeVideo(parent.video_url);
+          const vMine = makeVideo(r.video_url);
+          grid.append(vOrig, vMine);
+          card.appendChild(grid);
+
+          const both = document.createElement('button');
+          both.className = 'mt-2 w-full bg-gray-800 rounded-xl py-2 text-sm font-bold';
+          both.textContent = '▶ شغّل الاثنين مع بعض';
+          both.onclick = () => {
+            vOrig.currentTime = 0; vMine.currentTime = 0;
+            vOrig.play(); vMine.play();
+          };
+          card.appendChild(both);
+        } else {
+          card.appendChild(makeVideo(r.video_url));
+        }
+
+        // زر التقليد (فقط على الردود الأصلية)
+        if (!r.parent_id) {
+          const count = data.filter(x => x.parent_id === r.id).length;
+          const btn = document.createElement('button');
+          btn.className = 'mt-2 w-full bg-yellow-400 text-black rounded-xl py-2 text-sm font-black';
+          btn.textContent = '🎬 قلّد التحدي' + (count ? ` (${count})` : '');
+          btn.onclick = () => openRemix(r);
+          card.appendChild(btn);
+        }
+
+        wall.appendChild(card);
+      });
+    }
+
+    // ====== رفع الرد العادي ======
+    document.getElementById('videoInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const nick = nickEl.value.trim();
+
+      if (!nick) {
+        statusEl.textContent = '⚠️ اكتب اسمك المستعار أول';
+        e.target.value = '';
+        return;
+      }
+      if (file.size > MAX_MB * 1024 * 1024) {
+        statusEl.textContent = `⚠️ الفيديو أكبر من ${MAX_MB} ميجا، اختر فيديو أقصر`;
+        e.target.value = '';
+        return;
+      }
+
+      statusEl.textContent = '⏳ جاري الرفع...';
+      try {
+        await uploadAndInsert(file, nick, null);
+        statusEl.textContent = '✅ تم نشر ردّك!';
+        loadWall();
+      } catch (err) {
+        statusEl.textContent = '❌ خطأ بالرفع: ' + (err.message || err);
+      }
+      e.target.value = '';
+    });
+
+    // ====== التقليد (Remix) ======
+    const modal = document.getElementById('remixModal');
+    const vOriginal = document.getElementById('remixOriginal');
+    const vLive = document.getElementById('remixLive');
+    const infoEl = document.getElementById('remixInfo');
+    const btnRec = document.getElementById('btnRec');
+    const btnRetake = document.getElementById('btnRetake');
+    const btnPublish = document.getElementById('btnPublish');
+
+    let remixParent = null, stream = null, recorder = null;
+    let chunks = [], recordedBlob = null, recTimer = null, recUrl = null, recSeconds = 0;
+
+    function pickMime() {
+      const options = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+      if (!window.MediaRecorder) return null;
+      return options.find(t => MediaRecorder.isTypeSupported(t)) || '';
+    }
+
+    function setState(state) {
+      btnRec.style.display = state === 'review' ? 'none' : 'inline-block';
+      btnRetake.style.display = state === 'review' ? 'inline-block' : 'none';
+      btnPublish.style.display = state === 'review' ? 'inline-block' : 'none';
+      btnRec.textContent = state === 'recording' ? '⏹ وقّف' : '⏺ ابدأ التصوير';
+      btnRec.className = (state === 'recording' ? 'bg-gray-600' : 'bg-red-600') + ' px-8 py-3 rounded-2xl font-black';
+    }
+
+    async function openRemix(parent) {
+      if (!nickEl.value.trim()) {
+        statusEl.textContent = '⚠️ اكتب اسمك المستعار أول، وبعدين قلّد';
+        nickEl.focus();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (!navigator.mediaDevices || !window.MediaRecorder) {
+        statusEl.textContent = '❌ متصفحك ما بيدعم التصوير من الصفحة، جرب Chrome أو Safari الحديث';
+        return;
+      }
+
+      remixParent = parent;
+      infoEl.textContent = 'اسمح بالكاميرا والمايك...';
+      modal.style.display = 'flex';
+      vOriginal.src = parent.video_url;
+      vOriginal.muted = true;
+      setState('ready');
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user' }, audio: true
+        });
+        vLive.srcObject = stream;
+        vLive.muted = true;
+        await vLive.play();
+        infoEl.textContent = 'الأصلي فوق وإنت تحت. اضغط ابدأ وقلّده 🎬';
+      } catch (err) {
+        infoEl.textContent = '❌ ما قدرت أفتح الكاميرا: ' + (err.message || err);
+      }
+    }
+
+    function startRecording() {
+      if (!stream) return;
+      chunks = [];
+      const mime = pickMime();
+      try {
+        recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      } catch (err) {
+        infoEl.textContent = '❌ تعذر بدء التصوير: ' + err.message;
+        return;
+      }
+      recorder.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+      recorder.onstop = () => {
+        clearInterval(recTimer);
+        vOriginal.pause();
+        recordedBlob = new Blob(chunks, { type: recorder.mimeType || mime || 'video/webm' });
+        recUrl = URL.createObjectURL(recordedBlob);
+        vLive.srcObject = null;
+        vLive.src = recUrl;
+        vLive.muted = false;
+        vLive.controls = true;
+        setState('review');
+        infoEl.textContent = 'شوف تقليدك، وإذا عجبك اضغط انشر';
+      };
+
+      vOriginal.currentTime = 0;
+      vOriginal.play();
+      recorder.start();
+      recSeconds = 0;
+      setState('recording');
+      infoEl.textContent = '🔴 جاري التصوير... 0';
+      recTimer = setInterval(() => {
+        recSeconds++;
+        infoEl.textContent = `🔴 جاري التصوير... ${recSeconds}`;
+        if (recSeconds >= MAX_REMIX_SECONDS) stopRecording();
+      }, 1000);
+    }
+
+    function stopRecording() {
+      if (recorder && recorder.state === 'recording') recorder.stop();
+    }
+
+    btnRec.onclick = () => {
+      if (recorder && recorder.state === 'recording') stopRecording();
+      else startRecording();
+    };
+
+    btnRetake.onclick = async () => {
+      if (recUrl) URL.revokeObjectURL(recUrl);
+      recUrl = null; recordedBlob = null;
+      vLive.controls = false;
+      vLive.removeAttribute('src');
+      vLive.srcObject = stream;
+      vLive.muted = true;
+      try { await vLive.play(); } catch (e) {}
+      setState('ready');
+      infoEl.textContent = 'جاهز، اضغط ابدأ التصوير';
+    };
+
+    btnPublish.onclick = async () => {
+      if (!recordedBlob || !remixParent) return;
+      if (recordedBlob.size > MAX_MB * 1024 * 1024) {
+        infoEl.textContent = `⚠️ الفيديو أكبر من ${MAX_MB} ميجا، صوّر أقصر`;
+        return;
+      }
+      btnPublish.disabled = true;
+      infoEl.textContent = '⏳ جاري النشر...';
+      try {
+        await uploadAndInsert(recordedBlob, nickEl.value.trim(), remixParent.id);
+        closeRemix();
+        statusEl.textContent = '✅ تم نشر تقليدك!';
+        loadWall();
+      } catch (err) {
+        infoEl.textContent = '❌ خطأ بالنشر: ' + (err.message || err);
+      }
+      btnPublish.disabled = false;
+    };
+
+    function closeRemix() {
+      stopRecording();
+      clearInterval(recTimer);
+      if (stream) stream.getTracks().forEach(t => t.stop());
+      stream = null; recorder = null; recordedBlob = null;
+      if (recUrl) URL.revokeObjectURL(recUrl);
+      recUrl = null;
+      vOriginal.pause(); vOriginal.removeAttribute('src');
+      vLive.pause(); vLive.srcObject = null; vLive.removeAttribute('src'); vLive.controls = false;
+      modal.style.display = 'none';
+    }
+    document.getElementById('remixClose').onclick = closeRemix;
+
+    // ====== تحديث تلقائي: أي رد جديد يظهر عند الكل ======
+    sb.channel('wall-live')
+      .on('postgres_changes',
+          { event: 'INSERT', schema: 'public', table: TABLE },
+          () => { if (modal.style.display === 'none') loadWall(); })
+      .subscribe();
+
+    loadWall();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
