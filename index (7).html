@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>صور اليوم</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon-192.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
+  <style> body { font-family: 'Cairo', sans-serif; } </style>
+</head>
+<body class="bg-black text-white min-h-screen">
+
+  <header class="p-4 flex justify-between items-center border-b border-gray-800 sticky top-0 bg-black z-10">
+    <h1 class="text-2xl font-black text-yellow-400">صور اليوم 📸</h1>
+    <span class="text-gray-400 text-sm font-bold" id="clock" dir="ltr">00:00:00</span>
+  </header>
+
+  <!-- موضوع اليوم + الرفع -->
+  <section class="p-4 max-w-md mx-auto">
+    <div class="bg-gray-900 border border-yellow-400 rounded-3xl p-6 shadow-lg shadow-yellow-400/20 text-center">
+      <p class="text-yellow-400 font-bold mb-2">📸 صوّر منظر حلو</p>
+      <h2 class="text-xl font-black mb-2 leading-relaxed">أي منظر حلو بدك إياه، بدون شروط 🌅</h2>
+      <p class="text-sm text-gray-300 mb-5">كل إعجاب على صورتك = 🪙 كوين</p>
+
+      <input id="nick" type="text" maxlength="40" placeholder="اسمك المستعار (مثال: أبو فله)"
+        class="w-full bg-gray-800 rounded-xl p-3 mb-2 text-center outline-none focus:ring-2 ring-yellow-400" />
+      <p id="coinsBox" class="text-sm text-yellow-400 font-bold mb-3 min-h-[1.25rem]"></p>
+
+      <label class="block bg-yellow-400 text-black font-black py-3 rounded-2xl cursor-pointer hover:bg-yellow-300 transition">
+        📷 صوّر الآن
+        <input id="camInput" type="file" accept="image/*" capture="environment" class="hidden" />
+      </label>
+      <label class="block mt-2 bg-gray-800 text-gray-200 text-sm font-bold py-2 rounded-2xl cursor-pointer hover:bg-gray-700 transition">
+        🖼️ أو اختر صورة من جهازك
+        <input id="galInput" type="file" accept="image/*" class="hidden" />
+      </label>
+      <p id="status" class="text-sm text-gray-400 mt-3 min-h-[1.25rem]"></p>
+    </div>
+  </section>
+
+  <!-- التبويبات -->
+  <section class="px-4 max-w-md mx-auto">
+    <div class="flex gap-2 mb-3">
+      <button id="tabNew" class="flex-1 py-2 rounded-xl font-black text-sm">🆕 الأحدث</button>
+      <button id="tabBest" class="flex-1 py-2 rounded-xl font-black text-sm">🏆 أحسن الصور</button>
+      <button id="tabTop" class="flex-1 py-2 rounded-xl font-black text-sm">👑 المتصدرين</button>
+    </div>
+    <div id="bestChips" style="display:none" class="flex gap-2 mb-3">
+      <button id="chipToday" class="flex-1 py-1.5 rounded-xl text-sm font-bold">اليوم</button>
+      <button id="chipAll" class="flex-1 py-1.5 rounded-xl text-sm font-bold">كل الأوقات</button>
+    </div>
+  </section>
+
+  <section class="px-4 max-w-md mx-auto pb-10">
+    <div id="wall" class="space-y-4"></div>
+  </section>
+
+  <script>
+    // ====== مفاتيح مشروعك (الآمنة) ======
+    const SUPABASE_URL = 'https://lxhqlzwviebldzdmrcns.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_Hr5Nq4nc6ixVAQCOXBbsyw_YNJrsHKo';
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const BUCKET = 'photos';
+    const MAX_SIDE = 1280;     // أكبر بُعد للصورة بعد الضغط
+    const BEST_COUNT = 10;     // عدد صور قائمة الأفضل
+
+    // ====== عداد لمنتصف الليل ======
+    setInterval(() => {
+      const now = new Date(); const mid = new Date(now); mid.setHours(24,0,0,0);
+      const d = mid - now; const p = n => String(n).padStart(2,'0');
+      document.getElementById('clock').textContent =
+        `${p(Math.floor(d/3600000))}:${p(Math.floor(d/60000)%60)}:${p(Math.floor(d/1000)%60)}`;
+    }, 1000);
+
+    const statusEl = document.getElementById('status');
+    const nickEl = document.getElementById('nick');
+
+    // ====== ضغط الصورة قبل الرفع ======
+    function compressImage(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          const ratio = Math.min(1, MAX_SIDE / Math.max(img.width, img.height));
+          const w = Math.round(img.width * ratio);
+          const h = Math.round(img.height * ratio);
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          canvas.toBlob(
+            (b) => b ? resolve(b) : reject(new Error('تعذر معالجة الصورة')),
+            'image/jpeg', 0.82
+          );
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('الملف مو صورة مدعومة')); };
+        img.src = url;
+      });
+    }
+
+    // ====== رفع صورة ======
+    async function handleFile(e) {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+
+      const nick = nickEl.value.trim();
+      if (!nick) {
+        statusEl.textContent = '⚠️ اكتب اسمك المستعار أول';
+        nickEl.focus();
+        return;
+      }
+
+      statusEl.textContent = '⏳ جاري تجهيز الصورة...';
+      try {
+        const blob = await compressImage(file);
+        statusEl.textContent = '⏳ جاري الرفع...';
+
+        const path = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+        const { error: upErr } = await sb.storage.from(BUCKET)
+          .upload(path, blob, { contentType: 'image/jpeg' });
+        if (upErr) throw upErr;
+
+        const { data: pub } = sb.storage.from(BUCKET).getPublicUrl(path);
+        const { error: insErr } = await sb.from('photos')
+          .insert({ nick: nick, image_url: pub.publicUrl });
+        if (insErr) throw insErr;
+
+        statusEl.textContent = '✅ تم نشر صورتك!';
+        refreshMyCoins();
+        loadWall();
+      } catch (err) {
+        statusEl.textContent = '❌ خطأ بالرفع: ' + (err.message || err);
+      }
+    }
+    document.getElementById('camInput').addEventListener('change', handleFile);
+    document.getElementById('galInput').addEventListener('change', handleFile);
+
+    // ====== هوية الجهاز (للإعجاب مرة وحدة لكل جهاز) ======
+    function getClientId() {
+      try {
+        let id = localStorage.getItem('cid');
+        if (!id) {
+          id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+             : String(Date.now()) + Math.random().toString(36).slice(2);
+          localStorage.setItem('cid', id);
+        }
+        return id;
+      } catch (e) {
+        return 'anon-' + Math.random().toString(36).slice(2);
+      }
+    }
+    const clientId = getClientId();
+
+    // ====== حالة الإعجابات والتعليقات ======
+    let likeCount = {}, myLikes = new Set(), commentsMap = {};
+    const openComments = new Set();
+    const cardRefs = {};
+
+    function refreshLike(id) {
+      const c = cardRefs[id]; if (!c) return;
+      c.likeBtn.textContent = `${myLikes.has(id) ? '❤️' : '🤍'} ${likeCount[id] || 0}`;
+    }
+
+    function refreshComments(id) {
+      const c = cardRefs[id]; if (!c) return;
+      const list = commentsMap[id] || [];
+      c.comBtn.textContent = `💬 ${list.length}`;
+      c.list.innerHTML = '';
+      list.forEach(cm => {
+        const item = document.createElement('div');
+        item.className = 'bg-gray-800 rounded-xl px-3 py-2 text-sm';
+        const who = document.createElement('span');
+        who.className = 'font-bold text-yellow-400';
+        who.textContent = cm.nick + ': ';
+        const txt = document.createElement('span');
+        txt.textContent = cm.body;          // textContent: آمن من الحقن
+        item.append(who, txt);
+        c.list.appendChild(item);
+      });
+    }
+
+    async function toggleLike(id) {
+      const ref = cardRefs[id];
+      if (ref && myKey() && ref.nick.trim().toLowerCase() === myKey()) {
+        statusEl.textContent = '😅 ما بتقدر تعطي إعجاب لصورتك';
+        return;
+      }
+      const had = myLikes.has(id);
+      if (had) { myLikes.delete(id); likeCount[id] = Math.max(0, (likeCount[id] || 1) - 1); }
+      else { myLikes.add(id); likeCount[id] = (likeCount[id] || 0) + 1; }
+      refreshLike(id);
+
+      const { error } = had
+        ? await sb.from('photo_likes').delete().eq('photo_id', id).eq('client_id', clientId)
+        : await sb.from('photo_likes').insert({ photo_id: id, client_id: clientId });
+
+      if (error && error.code !== '23505') {
+        if (had) { myLikes.add(id); likeCount[id] = (likeCount[id] || 0) + 1; }
+        else { myLikes.delete(id); likeCount[id] = Math.max(0, (likeCount[id] || 1) - 1); }
+        refreshLike(id);
+        statusEl.textContent = '❌ تعذر تسجيل الإعجاب: ' + error.message;
+      }
+    }
+
+    function addComment(cm) {
+      const list = commentsMap[cm.photo_id] || (commentsMap[cm.photo_id] = []);
+      if (list.some(x => x.id === cm.id)) return;
+      list.push(cm);
+      refreshComments(cm.photo_id);
+    }
+
+    async function sendComment(id, input) {
+      const nick = nickEl.value.trim();
+      const body = input.value.trim();
+      if (!nick) {
+        statusEl.textContent = '⚠️ اكتب اسمك المستعار أول';
+        nickEl.focus();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (!body) return;
+      input.disabled = true;
+      const { data, error } = await sb.from('photo_comments')
+        .insert({ photo_id: id, nick: nick, body: body.slice(0, 300) })
+        .select().single();
+      input.disabled = false;
+      if (error) {
+        statusEl.textContent = '❌ تعذر إرسال التعليق: ' + error.message;
+        return;
+      }
+      addComment(data);
+      input.value = '';
+    }
+
+    // ====== التبويبات ======
+    let view = 'new';        // new | best | top
+    let range = 'today';     // today | all (لتبويب الأفضل)
+
+    function styleTabs() {
+      const on = ' bg-yellow-400 text-black', off = ' bg-gray-800 text-gray-300';
+      document.getElementById('tabNew').className  = 'flex-1 py-2 rounded-xl font-black text-sm' + (view === 'new' ? on : off);
+      document.getElementById('tabBest').className = 'flex-1 py-2 rounded-xl font-black text-sm' + (view === 'best' ? on : off);
+      document.getElementById('tabTop').className  = 'flex-1 py-2 rounded-xl font-black text-sm' + (view === 'top' ? on : off);
+      document.getElementById('bestChips').style.display = view === 'best' ? 'flex' : 'none';
+      document.getElementById('chipToday').className = 'flex-1 py-1.5 rounded-xl text-sm font-bold' + (range === 'today' ? on : off);
+      document.getElementById('chipAll').className   = 'flex-1 py-1.5 rounded-xl text-sm font-bold' + (range === 'all' ? on : off);
+    }
+    document.getElementById('tabNew').onclick = () => { view = 'new'; styleTabs(); loadWall(); };
+    document.getElementById('tabBest').onclick = () => { view = 'best'; styleTabs(); loadWall(); };
+    document.getElementById('tabTop').onclick = () => { view = 'top'; styleTabs(); loadWall(); };
+    document.getElementById('chipToday').onclick = () => { range = 'today'; styleTabs(); loadWall(); };
+    document.getElementById('chipAll').onclick = () => { range = 'all'; styleTabs(); loadWall(); };
+
+    // ====== عرض الصور ======
+    function emptyMsg(wall, text, red) {
+      const p = document.createElement('p');
+      p.className = (red ? 'text-red-400 text-sm' : 'text-gray-500') + ' text-center py-8';
+      p.textContent = text;
+      wall.appendChild(p);
+    }
+
+    function debounce(fn, ms) {
+      let t;
+      return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+    }
+
+    const myKey = () => nickEl.value.trim().toLowerCase();
+
+    // رصيدك من الكوينز (كل إعجاب على صورك = كوين)
+    async function refreshMyCoins() {
+      const box = document.getElementById('coinsBox');
+      const nick = nickEl.value.trim();
+      if (!nick) { box.textContent = ''; return; }
+      try { localStorage.setItem('nick', nick); } catch (e) {}
+      const { data, error } = await sb.from('leaderboard')
+        .select('coins,photos').eq('key', myKey()).maybeSingle();
+      if (error) { box.textContent = ''; return; }
+      box.textContent = `🪙 رصيدك: ${data ? data.coins : 0} كوين  •  📸 ${data ? data.photos : 0} صورة`;
+    }
+    const refreshMyCoinsSoon = debounce(refreshMyCoins, 700);
+    nickEl.addEventListener('input', refreshMyCoinsSoon);
+
+    // لوحة المتصدرين
+    async function loadLeaderboard() {
+      const wall = document.getElementById('wall');
+      const { data, error } = await sb.from('leaderboard').select('*')
+        .order('coins', { ascending: false })
+        .order('photos', { ascending: false })
+        .limit(20);
+
+      wall.innerHTML = '';
+      Object.keys(cardRefs).forEach(k => delete cardRefs[k]);
+
+      if (error) { emptyMsg(wall, 'تعذر تحميل المتصدرين: ' + error.message, true); return; }
+      if (!data.length) { emptyMsg(wall, 'ما في متصدرين لسا، ارفع صورة واجمع كوينز 🪙'); return; }
+
+      const medals = ['🥇', '🥈', '🥉'];
+      data.forEach((r, i) => {
+        const row = document.createElement('div');
+        const mine = myKey() && r.key === myKey();
+        row.className = 'flex items-center justify-between bg-gray-900 rounded-2xl p-3' +
+          (i === 0 ? ' border border-yellow-400' : '') + (mine ? ' ring-2 ring-yellow-400' : '');
+
+        const left = document.createElement('div');
+        left.className = 'flex items-center gap-3';
+        const rank = document.createElement('span');
+        rank.className = 'text-xl font-black w-8 text-center';
+        rank.textContent = medals[i] || '#' + (i + 1);
+        const who = document.createElement('div');
+        const nm = document.createElement('p');
+        nm.className = 'font-bold text-yellow-400';
+        nm.textContent = r.nick + (mine ? ' (إنت)' : '');   // textContent: آمن
+        const ph = document.createElement('p');
+        ph.className = 'text-xs text-gray-400';
+        ph.textContent = `📸 ${r.photos} صورة`;
+        who.append(nm, ph);
+        left.append(rank, who);
+
+        const coins = document.createElement('span');
+        coins.className = 'font-black text-lg';
+        coins.textContent = `🪙 ${r.coins}`;
+
+        row.append(left, coins);
+        wall.appendChild(row);
+      });
+    }
+    const loadLeaderboardSoon = debounce(loadLeaderboard, 1000);
+
+    async function loadWall() {
+      if (view === 'top') { return loadLeaderboard(); }
+      const wall = document.getElementById('wall');
+
+      let q = sb.from('photos').select('*').order('created_at', { ascending: false }).limit(100);
+      if (view === 'best' && range === 'today') {
+        const start = new Date(); start.setHours(0, 0, 0, 0);
+        q = q.gte('created_at', start.toISOString());
+      }
+      const { data, error } = await q;
+
+      wall.innerHTML = '';
+      Object.keys(cardRefs).forEach(k => delete cardRefs[k]);
+
+      if (error) { emptyMsg(wall, 'تعذر تحميل الصور: ' + error.message, true); return; }
+      if (!data.length) {
+        emptyMsg(wall, view === 'best' && range === 'today'
+          ? 'لسا ما في صور اليوم، كن أول واحد 🥇'
+          : 'كن أول واحد يرفع صورة! 🥇');
+        return;
+      }
+
+      // الإعجابات والتعليقات
+      const ids = data.map(r => r.id);
+      likeCount = {}; myLikes = new Set(); commentsMap = {};
+      const [lk, cm] = await Promise.all([
+        sb.from('photo_likes').select('photo_id,client_id').in('photo_id', ids),
+        sb.from('photo_comments').select('*').in('photo_id', ids).order('created_at', { ascending: true })
+      ]);
+      (lk.data || []).forEach(l => {
+        likeCount[l.photo_id] = (likeCount[l.photo_id] || 0) + 1;
+        if (l.client_id === clientId) myLikes.add(l.photo_id);
+      });
+      (cm.data || []).forEach(c => {
+        (commentsMap[c.photo_id] || (commentsMap[c.photo_id] = [])).push(c);
+      });
+
+      let list = data;
+      if (view === 'best') {
+        list = data.slice().sort((a, b) =>
+          (likeCount[b.id] || 0) - (likeCount[a.id] || 0) ||
+          new Date(b.created_at) - new Date(a.created_at)
+        ).slice(0, BEST_COUNT);
+      }
+
+      const medals = ['🥇', '🥈', '🥉'];
+
+      list.forEach((r, i) => {
+        const card = document.createElement('div');
+        card.className = 'bg-gray-900 rounded-2xl p-3' +
+          (view === 'best' && i === 0 ? ' border border-yellow-400' : '');
+
+        const name = document.createElement('p');
+        name.className = 'font-bold text-yellow-400 mb-2';
+        name.textContent = (view === 'best' ? (medals[i] || '#' + (i + 1)) + ' ' : '') + r.nick;   // textContent: آمن
+        card.appendChild(name);
+
+        const img = document.createElement('img');
+        img.src = r.image_url;
+        img.loading = 'lazy';
+        img.alt = 'صورة من ' + r.nick;
+        img.className = 'w-full rounded-xl bg-gray-800 cursor-pointer';
+        img.onclick = () => window.open(r.image_url, '_blank');
+        card.appendChild(img);
+
+        // شريط الإعجاب والتعليق
+        const bar = document.createElement('div');
+        bar.className = 'flex gap-2 mt-2';
+        const likeBtn = document.createElement('button');
+        likeBtn.className = 'flex-1 bg-gray-800 rounded-xl py-2 text-sm font-bold';
+        likeBtn.onclick = () => toggleLike(r.id);
+        const comBtn = document.createElement('button');
+        comBtn.className = 'flex-1 bg-gray-800 rounded-xl py-2 text-sm font-bold';
+        bar.append(likeBtn, comBtn);
+        card.appendChild(bar);
+
+        // صندوق التعليقات
+        const box = document.createElement('div');
+        box.className = 'mt-2';
+        box.style.display = openComments.has(r.id) ? 'block' : 'none';
+        const cl = document.createElement('div');
+        cl.className = 'space-y-2 mb-2';
+        const row = document.createElement('div');
+        row.className = 'flex gap-2';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.maxLength = 300;
+        input.placeholder = 'اكتب تعليق...';
+        input.className = 'flex-1 bg-gray-800 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 ring-yellow-400';
+        const send = document.createElement('button');
+        send.className = 'bg-yellow-400 text-black rounded-xl px-4 text-sm font-black';
+        send.textContent = 'إرسال';
+        send.onclick = () => sendComment(r.id, input);
+        input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') sendComment(r.id, input); });
+        row.append(input, send);
+        box.append(cl, row);
+        card.appendChild(box);
+
+        comBtn.onclick = () => {
+          if (openComments.has(r.id)) { openComments.delete(r.id); box.style.display = 'none'; }
+          else { openComments.add(r.id); box.style.display = 'block'; }
+        };
+
+        cardRefs[r.id] = { likeBtn, comBtn, list: cl, nick: r.nick };
+        refreshLike(r.id);
+        refreshComments(r.id);
+
+        wall.appendChild(card);
+      });
+    }
+
+    // ====== تحديث تلقائي ======
+    function userIsTyping() {
+      const a = document.activeElement;
+      return a && a.tagName === 'INPUT' && document.getElementById('wall').contains(a);
+    }
+
+    sb.channel('photos-live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'photos' },
+          () => { if (!userIsTyping()) loadWall(); })
+      .subscribe();
+
+    sb.channel('likes-live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'photo_likes' },
+          (p) => {
+            const l = p.new;
+            if (l.client_id === clientId) return;
+            likeCount[l.photo_id] = (likeCount[l.photo_id] || 0) + 1;
+            refreshLike(l.photo_id);
+            refreshMyCoinsSoon();
+            if (view === 'top') loadLeaderboardSoon();
+          })
+      .subscribe();
+
+    sb.channel('comments-live')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'photo_comments' },
+          (p) => addComment(p.new))
+      .subscribe();
+
+    try { const saved = localStorage.getItem('nick'); if (saved) nickEl.value = saved; } catch (e) {}
+    styleTabs();
+    loadWall();
+    refreshMyCoins();
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
